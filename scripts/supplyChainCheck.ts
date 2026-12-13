@@ -389,7 +389,7 @@ const fetchVersionMetadata = async (name: string, version: string): Promise<Vers
   if (!PACKAGE_NAME_RE.test(name)) {
     throw new Error(`パッケージ名の形式が不正です: ${name}`)
   }
-  const url = `https://registry.npmjs.org/${name.replace('/', '%2f')}/${encodeURIComponent(version)}`
+  const url = `https://registry.npmjs.org/${name.replaceAll('/', '%2f')}/${encodeURIComponent(version)}`
   let lastError: unknown
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
