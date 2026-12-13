@@ -1,0 +1,80 @@
+name: supplyChainCheck
+
+# 依存関係（yarn.lock）や GitHub Actions を更新する PR について、
+# 公開者の変更・install スクリプトの追加・SHA とタグの不一致などのリスク要因を機械的に判定する。
+# 要確認の項目があれば PR に needs-human-review ラベルを付け、このチェックを失敗させる。
+#
+# 必須チェックにできるよう、パスで絞り込まずにすべての PR で実行する
+# （該当する変更がなければすぐに成功で終わる）。
+#
+# 注意: 判定スクリプトは PR 側のコードで実行される。これは侵害された依存パッケージへの備えであり、
+# 悪意のあるコントリビューターによるスクリプト自体の改ざんは防げない。
+on:
+  pull_request
+
+permissions:
+  contents: read
+
+jobs:
+  supplyChainCheck:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      # PR へのコメントとラベル付与に必要
+      pull-requests: write
+
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # ベースとヘッドの yarn.lock を比較するため、全履歴を取得する
+          fetch-depth: 0
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+
+      # 依存パッケージはインストールしない（スクリプトは Node.js の標準機能だけで動く）
+      - name: サプライチェーンリスクを判定
+        id: check
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: node scripts/supplyChainCheck.ts --base "$BASE_SHA" --head "$HEAD_SHA" --output "$RUNNER_TEMP/supply-chain-report.md"
+
+      # フォークからの PR ではトークンに書き込み権限がないため、同じリポジトリの PR に限る
+      - name: 判定結果を PR にコメント
+        if: steps.check.outputs.has_changes == 'true' && github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          REPORT: ${{ runner.temp }}/supply-chain-report.md
+        run: |
+          comment_id=$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/comments" \
+            --jq '.[] | select(.body | contains("<!-- supply-chain-check -->")) | .id' | head -n 1)
+          if [ -n "$comment_id" ]; then
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$comment_id" -F "body=@$REPORT" > /dev/null
+          else
+            gh api -X POST "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/comments" -F "body=@$REPORT" > /dev/null
+          fi
+
+      - name: needs-human-review ラベルを付与・削除
+        if: steps.check.outputs.has_changes == 'true' && github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          NEEDS_REVIEW: ${{ steps.check.outputs.needs_review }}
+        run: |
+          if [ "$NEEDS_REVIEW" = "true" ]; then
+            gh api -X POST "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/labels" -f "labels[]=needs-human-review" > /dev/null
+          else
+            # ラベルが付いていない場合の 404 は無視する
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/labels/needs-human-review" > /dev/null 2>&1 || true
+          fi
+
+      - name: 要確認の項目があればチェックを失敗させる
+        if: steps.check.outputs.needs_review == 'true'
+        run: |
+          echo "::error::人間による確認が必要な項目があります。PR のコメントを確認してください。"
+          exit 1

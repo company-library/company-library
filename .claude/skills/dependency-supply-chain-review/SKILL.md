@@ -62,7 +62,7 @@ npm view <package>@<version> time.modified maintainers scripts.postinstall scrip
 
 ### 5. CI結果の確認
 
-`yarnAudit`（既知脆弱性）、`dependency-review`（新規依存の脆弱性・ライセンス審査）、`CodeQL`等の結果を確認し、評価に含める。これらは既知のCVEベースの検知であり、ゼロデイの悪意あるコード混入までは検知できない点に留意する。
+`supplyChainCheck`（新規パッケージ・installスクリプト・公開者/メンテナーの変更・provenanceの消失・ActionsのSHAとタグの一致を機械判定し、結果をPRにコメントする）、`yarnAudit`（既知脆弱性）、`dependency-review`（新規依存の脆弱性・ライセンス審査）、`CodeQL`等の結果を確認し、評価に含める。`supplyChainCheck` が要確認とした項目は、なぜ問題ない（またはある）と判断できるのかを個別に説明すること。これらは既知のCVEベースの検知であり、ゼロデイの悪意あるコード混入までは検知できない点に留意する。
 
 ### 6. PRへの投稿
 

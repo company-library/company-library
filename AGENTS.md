@@ -187,6 +187,8 @@ yarn test                   # テストの実行
 │   ├── proxy.ts                    # NextAuth.js ミドルウェア（認証ガード）
 │   └── utils/
 │       └── stringUtils.ts          # 文字列ユーティリティ
+├── scripts/
+│   └── supplyChainCheck.ts         # 依存関係更新PRのサプライチェーンリスク判定（CIで実行）
 ├── test/
 │   └── __utils__/                  # テスト共通ユーティリティ
 │       ├── data/                   # テスト用データファクトリ（book, user, etc.）
@@ -201,6 +203,7 @@ yarn test                   # テストの実行
 ├── next.config.mjs                 # Next.js設定
 ├── vercel.json                     # Vercel Cron Jobs設定
 ├── renovate.json                   # Renovate依存関係自動更新設定
+├── .yarnrc.yml                     # Yarn設定（installスクリプト無効化・公開3日未満のバージョン除外）
 └── tsconfig.json                   # TypeScript設定（@/* → src/* パスエイリアス）
 ```
 
@@ -280,6 +283,7 @@ Pull Request 時に自動で以下のチェックが実行されます：
 | `reviewdogBiome.yml` | `yarn lint:ci`（Biome CI モード） |
 | `codeql.yml` | CodeQL セキュリティスキャン |
 | `dependency-review.yml` | 依存関係の脆弱性チェック |
+| `supplyChainCheck.yml` | 依存関係・Actions更新のサプライチェーンリスク判定（要確認なら `needs-human-review` ラベルを付けて失敗） |
 
 **Node.js / Yarn のバージョンは mise で自動管理**（`mise.toml` でNode.jsおよびYarnのバージョンを固定）
 
