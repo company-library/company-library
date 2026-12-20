@@ -119,8 +119,8 @@ describe('searched book component', () => {
       expect(addRegisterBookDivMock).not.toBeCalled()
       expect(registerBookDivMock).toBeCalledWith(
         {
-          title: bookTitle,
-          description: expectedDescription,
+          defaultTitle: bookTitle,
+          defaultDescription: expectedDescription,
           isbn: isbn,
           thumbnailUrl: expectedThumbnailUrl,
           userId: userId,
@@ -139,7 +139,26 @@ describe('searched book component', () => {
     expect(screen.queryByText('書籍は見つかりませんでした')).not.toBeInTheDocument()
   })
 
-  it('外部APIの取得に失敗した場合はAPIから返されたエラーメッセージを表示する', () => {
+  /** 手入力用の登録コンポーネントが表示されていることを確認する */
+  const expectManualRegisterBookDiv = () => {
+    expect(screen.getByText('register book div component')).toBeInTheDocument()
+    expect(
+      screen.getByText(`書籍情報を入力して登録することができます（ISBN: ${isbn}）`),
+    ).toBeInTheDocument()
+    expect(registerBookDivMock).toBeCalledWith(
+      {
+        defaultTitle: '',
+        defaultDescription: '',
+        isbn,
+        thumbnailUrl: undefined,
+        userId,
+      },
+      undefined,
+    )
+    expect(addRegisterBookDivMock).not.toBeCalled()
+  }
+
+  it('外部APIの取得に失敗した場合はAPIから返されたエラーメッセージを表示し、手入力で登録できる', () => {
     mockSwr(
       {
         data: {
@@ -155,21 +174,25 @@ describe('searched book component', () => {
     expect(
       screen.getByText('書籍情報の取得に失敗しました。時間をおいて再度お試しください'),
     ).toBeInTheDocument()
+    expectManualRegisterBookDiv()
   })
 
-  it('通信エラーの場合は既定のエラーメッセージを表示する', () => {
+  it('通信エラーの場合は既定のエラーメッセージを表示し、手入力で登録できる', () => {
     mockSwr({ data: undefined, error: new Error('network error') }, { data: { book: {} } })
 
     render(<SearchedBook isbn={isbn} userId={userId} />)
 
     expect(screen.getByText('書籍情報の取得に失敗しました')).toBeInTheDocument()
+    expectManualRegisterBookDiv()
   })
 
-  it('存在しない書籍の場合は書籍が見つからなかった旨のメッセージを表示する', () => {
+  it('存在しない書籍の場合は見つからなかった旨のメッセージを表示し、手入力で登録できる', () => {
     mockSwr({ data: { book: null } }, { data: { book: {} } })
 
     render(<SearchedBook isbn={isbn} userId={userId} />)
 
     expect(screen.getByText('書籍は見つかりませんでした')).toBeInTheDocument()
+    expect(screen.queryByText('こちらの本でしょうか？')).not.toBeInTheDocument()
+    expectManualRegisterBookDiv()
   })
 })
