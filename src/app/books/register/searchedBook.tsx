@@ -39,18 +39,16 @@ const SearchedBook: FC<SearchedBookProps> = ({ isbn, userId }) => {
     return <p>書籍情報を検索中です...</p>
   }
 
-  if (publicBook.status === 'error') {
-    return <p>{publicBook.message}</p>
-  }
-
   if (publicBook.status === 'found') {
     const { title, description, imageUrl: thumbnailUrl } = publicBook.book
     return (
       <>
         <FoundBookDiv book={publicBook.book} />
+        <p className="my-2">必要に応じてタイトル・説明を修正してから登録してください</p>
         <RegisterBookDiv
-          title={title}
-          description={description}
+          key={`${isbn}:found`}
+          defaultTitle={title}
+          defaultDescription={description}
           isbn={isbn}
           thumbnailUrl={thumbnailUrl}
           userId={userId}
@@ -59,7 +57,22 @@ const SearchedBook: FC<SearchedBookProps> = ({ isbn, userId }) => {
     )
   }
 
-  return <p>書籍は見つかりませんでした</p>
+  // 見つからなかった場合・取得に失敗した場合は手入力で登録できるようにする
+  const message = publicBook.status === 'error' ? publicBook.message : '書籍は見つかりませんでした'
+  return (
+    <>
+      <p>{message}</p>
+      <p className="my-2">書籍情報を入力して登録することができます（ISBN: {isbn}）</p>
+      <RegisterBookDiv
+        key={`${isbn}:manual`}
+        defaultTitle=""
+        defaultDescription=""
+        isbn={isbn}
+        thumbnailUrl={undefined}
+        userId={userId}
+      />
+    </>
+  )
 }
 
 export default SearchedBook
