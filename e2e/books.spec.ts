@@ -3,6 +3,8 @@ import { test } from 'next/experimental/testmode/playwright.js'
 
 // シードデータのISBN（1111111111111〜4444444444444）と重複しない、チェックディジットが正しい値を使用
 const TEST_ISBN = '9784000000000'
+// 外部APIで見つからない書籍（手入力で登録する）のISBN
+const MANUAL_TEST_ISBN = '9784000000017'
 
 test.describe('書籍ライフサイクル（登録 → 貸出 → 返却）', () => {
   test.beforeEach(async ({ next }) => {
@@ -24,6 +26,10 @@ test.describe('書籍ライフサイクル（登録 → 貸出 → 返却）', (
             },
           ],
         })
+      }
+      // Google Books API（上記以外のISBNは該当なし）
+      if (url.startsWith('https://www.googleapis.com/books/')) {
+        return Response.json({ totalItems: 0 })
       }
       // OpenBD API（該当なし）
       if (url.startsWith('https://api.openbd.jp/')) {
@@ -53,6 +59,14 @@ test.describe('書籍ライフサイクル（登録 → 貸出 → 返却）', (
     await expect(page.getByText('こちらの本でしょうか？')).toBeVisible({ timeout: 30_000 })
     await expect(page.getByText('E2Eテスト用書籍')).toBeVisible()
 
+    // 取得したタイトル・説明が入力欄の初期値になっており、登録前に編集できる
+    const titleInput = page.getByLabel('タイトル（必須）')
+    await expect(titleInput).toHaveValue('E2Eテスト用書籍')
+    await expect(page.getByLabel('説明（任意）')).toHaveValue(
+      'E2Eテスト用の説明文です。自動テストにより登録された書籍です。',
+    )
+    await titleInput.fill('E2Eテスト用書籍 改訂版')
+
     // 保管場所を選択（1階 エントランス）
     // /api/locations の初回コンパイル(devサーバ)に時間がかかる場合があるため
     // 選択肢が読み込まれるまで明示的に待つ
@@ -65,7 +79,7 @@ test.describe('書籍ライフサイクル（登録 → 貸出 → 返却）', (
 
     // Server Action 完了後 /books/{id} へリダイレクトされるのを待つ
     await page.waitForURL(/\/books\/\d+/, { timeout: 15_000 })
-    await expect(page.getByRole('heading', { name: 'E2Eテスト用書籍' })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'E2Eテスト用書籍 改訂版' })).toBeVisible()
 
     // ── 貸出 ────────────────────────────────────────────────
     const lendButton = page.getByRole('button', { name: '借りる' })
@@ -106,5 +120,31 @@ test.describe('書籍ライフサイクル（登録 → 貸出 → 返却）', (
     })
     // 借りるボタンが再び有効になっていることを確認
     await expect(page.getByRole('button', { name: '借りる' })).not.toBeDisabled()
+  })
+  test('外部APIで見つからない書籍を手入力で登録できる', async ({ page }) => {
+    await page.goto('/books/register')
+
+    await page.getByLabel('ISBN（13桁または10桁）を入力してください').fill(MANUAL_TEST_ISBN)
+
+    // どの外部APIでも見つからない場合は、その旨と手入力フォームが表示される
+    await expect(page.getByText('書籍は見つかりませんでした')).toBeVisible({ timeout: 30_000 })
+    await expect(
+      page.getByText(`書籍情報を入力して登録することができます（ISBN: ${MANUAL_TEST_ISBN}）`),
+    ).toBeVisible()
+
+    const titleInput = page.getByLabel('タイトル（必須）')
+    await expect(titleInput).toHaveValue('')
+    await titleInput.fill('E2E手入力テスト用書籍')
+    await page.getByLabel('説明（任意）').fill('手入力で登録した書籍の説明です。')
+
+    await expect(page.locator('#location-select option').nth(1)).toBeAttached({
+      timeout: 60_000,
+    })
+    await page.locator('#location-select').selectOption({ index: 1 })
+
+    await page.getByRole('button', { name: '登録する' }).click()
+
+    await page.waitForURL(/\/books\/\d+/, { timeout: 15_000 })
+    await expect(page.getByRole('heading', { name: 'E2E手入力テスト用書籍' })).toBeVisible()
   })
 })
