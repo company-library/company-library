@@ -1,5 +1,12 @@
 import { defineConfig, devices } from '@playwright/test'
 
+/**
+ * 外部API（Google Books / OpenBD / 国立国会図書館サーチ）に実際に接続して確認するテスト（e2e/live/）を
+ * 実行するかどうか。`yarn e2e:live` で有効になる。
+ * 実APIに依存して結果が安定しないため、通常の `yarn e2e`（PRごとのCI）では実行しない。
+ */
+const isLive = process.env.E2E_LIVE === 'true'
+
 export default defineConfig({
   testDir: './e2e',
   fullyParallel: false,
@@ -27,14 +34,25 @@ export default defineConfig({
       name: 'setup',
       testMatch: /.*\.setup\.ts/,
     },
-    {
-      name: 'chromium',
-      use: {
-        ...devices['Desktop Chrome'],
-        storageState: 'e2e/.auth/user.json',
-      },
-      dependencies: ['setup'],
-    },
+    isLive
+      ? {
+          name: 'live',
+          testMatch: /live\/.*\.spec\.ts/,
+          use: {
+            ...devices['Desktop Chrome'],
+            storageState: 'e2e/.auth/user.json',
+          },
+          dependencies: ['setup'],
+        }
+      : {
+          name: 'chromium',
+          testIgnore: /live\//,
+          use: {
+            ...devices['Desktop Chrome'],
+            storageState: 'e2e/.auth/user.json',
+          },
+          dependencies: ['setup'],
+        },
   ],
   webServer: {
     command: 'yarn dev',
@@ -43,8 +61,8 @@ export default defineConfig({
     timeout: 120 * 1000,
     env: {
       NEXT_PUBLIC_DEFAULT_PROVIDER: 'credentials',
-      // サーバー側の fetch（外部APIの呼び出し）をテストからモックできるようにする
-      NEXT_TEST_PROXY: 'true',
+      // サーバー側の fetch をテストからモックできるようにする（live では実APIに接続するため無効）
+      NEXT_TEST_PROXY: isLive ? 'false' : 'true',
     },
   },
 })
