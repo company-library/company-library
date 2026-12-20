@@ -35,7 +35,8 @@ export type PackageChange = {
 }
 
 export type VersionMetadata = {
-  _npmUser?: { name?: string }
+  // trustedPublisher は、CI から OIDC で公開（trusted publishing）された場合にだけ付く
+  _npmUser?: { name?: string; trustedPublisher?: unknown }
   maintainers?: { name?: string }[]
   scripts?: Record<string, string>
   dist?: { attestations?: unknown }
@@ -173,14 +174,27 @@ export const evaluatePackage = (
     // メンテナー間の交代でも要確認とし、判断材料として既存メンテナーかどうかを併記する
     const previousPublisher = previous._npmUser?.name
     const nextPublisher = next._npmUser?.name
+    // 個人アカウントでの手動公開から trusted publishing（provenance 付き）への移行は、
+    // 公開経路が検証可能になる安全側の変化なので、要確認ではなく情報として扱う
+    const isMovedToTrustedPublishing =
+      !previous._npmUser?.trustedPublisher &&
+      !!next._npmUser?.trustedPublisher &&
+      !!next.dist?.attestations
     if (previousPublisher && nextPublisher && previousPublisher !== nextPublisher) {
-      const note = previousMaintainers.has(nextPublisher)
-        ? '前のバージョンからのメンテナー'
-        : '前のバージョンのメンテナーにいないアカウント'
-      findings.push({
-        severity: 'review',
-        message: `公開者が変わりました（${previousPublisher} → ${nextPublisher}、${note}）`,
-      })
+      if (isMovedToTrustedPublishing) {
+        findings.push({
+          severity: 'info',
+          message: `trusted publishing（provenance 付き）に移行しました（${previousPublisher} → ${nextPublisher}）`,
+        })
+      } else {
+        const note = previousMaintainers.has(nextPublisher)
+          ? '前のバージョンからのメンテナー'
+          : '前のバージョンのメンテナーにいないアカウント'
+        findings.push({
+          severity: 'review',
+          message: `公開者が変わりました（${previousPublisher} → ${nextPublisher}、${note}）`,
+        })
+      }
     }
 
     const addedMaintainers = (next.maintainers ?? [])

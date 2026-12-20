@@ -160,6 +160,46 @@ describe('evaluatePackage', () => {
     ])
   })
 
+  it('個人アカウントから trusted publishing への移行は情報として扱う', () => {
+    const findings = evaluatePackage(
+      update,
+      {
+        ...baseMetadata,
+        _npmUser: { name: 'GitHub Actions', trustedPublisher: { id: 'github' } },
+      },
+      { ...baseMetadata, _npmUser: { name: 'isaacs' }, dist: {} },
+    )
+
+    expect(findings).toEqual([
+      {
+        severity: 'info',
+        message: 'trusted publishing（provenance 付き）に移行しました（isaacs → GitHub Actions）',
+      },
+    ])
+  })
+
+  it('trusted publishing でも provenance がなければ公開者の変更を要確認にする', () => {
+    const findings = evaluatePackage(
+      update,
+      { ...baseMetadata, _npmUser: { name: 'GitHub Actions', trustedPublisher: {} }, dist: {} },
+      { ...baseMetadata, _npmUser: { name: 'isaacs' }, dist: {} },
+    )
+
+    expect(findings).toEqual([expect.objectContaining({ severity: 'review' })])
+    expect(findings[0].message).toContain('公開者が変わりました')
+  })
+
+  it('trusted publishing から個人アカウントへの変更は要確認にする', () => {
+    const findings = evaluatePackage(
+      update,
+      { ...baseMetadata, _npmUser: { name: 'mallory' } },
+      { ...baseMetadata, _npmUser: { name: 'GitHub Actions', trustedPublisher: {} } },
+    )
+
+    expect(findings.map((f) => f.severity)).toContain('review')
+    expect(findings.some((f) => f.message.includes('公開者が変わりました'))).toBe(true)
+  })
+
   it('公開者が既存メンテナーに交代した場合も、その旨を併記して要確認にする', () => {
     const findings = evaluatePackage(
       update,
