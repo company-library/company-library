@@ -43,6 +43,8 @@ export default defineConfig({
     timeout: 120 * 1000,
     env: {
       NEXT_PUBLIC_DEFAULT_PROVIDER: 'credentials',
+      // サーバー側の fetch（外部APIの呼び出し）をテストからモックできるようにする
+      NEXT_TEST_PROXY: 'true',
     },
   },
 })
