@@ -47,7 +47,12 @@ docker compose down         # コンテナを停止
 ```bash
 yarn test                   # 全テストを実行
 yarn test src/app/books/    # 特定のテストディレクトリを実行
+yarn e2e                    # E2Eテスト（Playwright、外部APIはモック）
+yarn e2e:live               # 外部API（Google Books / OpenBD / 国立国会図書館サーチ）に実際に接続するE2Eテスト
 ```
+
+- E2Eではサーバー側の外部API呼び出しを Next.js のテストモード（`next/experimental/testmode/playwright`）の `next.onFetch` でモックする（`NEXT_TEST_PROXY=true` のときだけ `experimental.testProxy` が有効）
+- `yarn e2e:live` は `e2e/live/` のテストを実行する。`GOOGLE_BOOKS_API_KEY` が未設定の場合、Google Books の確認はスキップされる
 
 ## 開発ワークフロー
 
@@ -117,14 +122,17 @@ yarn test                   # テストの実行
 #### APIルート
 - `GET /api/books/search` - タイトル・説明のキーワード検索（ロケーション絞り込みも可能）
 - `GET /api/books/searchByIsbn` - ISBN検索（既存書籍の確認用）
+- `GET /api/books/lookup` - ISBNで外部APIから書籍情報を取得（Google Books / OpenBD / 国立国会図書館サーチを並列に呼び出してマージ）
 - `GET /api/locations` - ロケーション一覧取得
 - `GET /api/cron/overdue` - 返却期限超過書籍のSlack通知（Vercel Cron Job）
 - `GET/POST /api/auth/[...nextauth]` - NextAuth.js ハンドラー
 - APIルートのエラーは `CustomError` 型（`{ errorCode: string, message: string }`）でJSON返却
 
 #### 外部API統合
-- **Google Books API** - ISBN検索で書籍メタデータ取得（`GOOGLE_BOOK_SEARCH_QUERY` 定数）
+- **Google Books API** - ISBN検索で書籍メタデータ取得（`GOOGLE_BOOK_SEARCH_QUERY` 定数、`GOOGLE_BOOKS_API_KEY` でAPIキーを付与）
 - **OpenBD API** - ISBN検索で書籍メタデータ取得（`OPENBD_SEARCH_QUERY` 定数、日本語書籍向け）
+- **国立国会図書館サーチ** - ISBN検索で書籍メタデータ・書影を取得（`NDL_OPENSEARCH_QUERY` / `NDL_THUMBNAIL_URL` 定数、キー不要）
+- 外部APIの呼び出しはサーバー側の `src/libs/bookInfo/` に集約（優先順位: Google Books → OpenBD → 国立国会図書館サーチ）
 - **Slack webhook** - 書籍登録通知・返却期限超過通知（`SLACK_WEBHOOK_URL`、オプション）
 - **Vercel Blob** - 書籍カバー画像ストレージ（`cover/{isbn}.jpg` 形式で保存）
 - **Gravatar** - ユーザーアバター画像取得
@@ -144,6 +152,7 @@ yarn test                   # テストの実行
 │   │   │   ├── auth/[...nextauth]/ # NextAuth.js ハンドラー・設定
 │   │   │   ├── books/
 │   │   │   │   ├── search/         # キーワード書籍検索API
+│   │   │   │   ├── lookup/         # 外部APIからの書籍情報取得API
 │   │   │   │   └── searchByIsbn/   # ISBN書籍検索API
 │   │   │   ├── cron/overdue/       # 返却期限超過通知Cron
 │   │   │   └── locations/          # ロケーション一覧API
@@ -170,6 +179,7 @@ yarn test                   # テストの実行
 │   │   │   └── readingHistories.ts # 読書履歴計算ロジック（サーバーサイド）
 │   │   └── useCustomUser.ts        # 認証ユーザー取得カスタムフック（クライアント）
 │   ├── libs/                       # 外部サービス統合
+│   │   ├── bookInfo/               # 書籍情報の外部API取得・ISBN正規化
 │   │   ├── gravatar/               # Gravatarアバター取得
 │   │   ├── luxon/                  # 日時ユーティリティ（JST対応）
 │   │   ├── next-auth/types/        # NextAuth.js 型定義拡張
@@ -259,6 +269,9 @@ AZURE_AD_B2C_CLIENT_ID=
 AZURE_AD_B2C_CLIENT_SECRET=
 AZURE_AD_B2C_PRIMARY_USER_FLOW=
 
+# Google Books API（オプション）
+GOOGLE_BOOKS_API_KEY=
+
 # Slack（オプション）
 SLACK_WEBHOOK_URL=
 
@@ -283,7 +296,10 @@ Pull Request 時に自動で以下のチェックが実行されます：
 | `reviewdogBiome.yml` | `yarn lint:ci`（Biome CI モード） |
 | `codeql.yml` | CodeQL セキュリティスキャン |
 | `dependency-review.yml` | 依存関係の脆弱性チェック |
+| `e2eTest.yml` | `yarn e2e`（Playwright、外部APIはモック） |
 | `supplyChainCheck.yml` | 依存関係・Actions更新のサプライチェーンリスク判定（要確認なら `needs-human-review` ラベルを付けて失敗） |
+
+このほか、`e2eLiveBookInfo.yml` が毎週月曜と手動実行時に `yarn e2e:live`（外部APIに実際に接続して書籍情報を取得できるかの確認）を実行します（PR時は実行しない）。Google Books の確認にはリポジトリの Secret `GOOGLE_BOOKS_API_KEY` が必要です。
 
 **Node.js / Yarn のバージョンは mise で自動管理**（`mise.toml` でNode.jsおよびYarnのバージョンを固定）
 
