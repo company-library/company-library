@@ -27,36 +27,47 @@ vi.mock('@/app/books/register/registerBookDiv', () => ({
 describe('searched book component', () => {
   const swrMock = useSWR as Mock
   const userId = user1.id
-  const isbn = '1234567890123'
+  const isbn = '9784774142296'
   const bookTitle = 'testBook'
   const bookDescription = 'テスト書籍の概要'
 
   const companyBook = { title: bookTitle, _count: { registrationHistories: 1 } }
 
+  /** 1回目: 外部API(lookup)、2回目: 登録済み書籍(searchByIsbn) の順で呼ばれる */
+  const mockSwr = (lookup: object, registered: object) => {
+    swrMock.mockReturnValueOnce(lookup).mockReturnValueOnce(registered)
+  }
+
+  beforeEach(() => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+  })
+
+  it('サーバー経由の外部API検索と登録済み書籍の検索を行う', () => {
+    mockSwr({ data: { book: null } }, { data: { book: {} } })
+
+    render(<SearchedBook isbn={isbn} userId={userId} />)
+
+    expect(swrMock).toHaveBeenNthCalledWith(1, `/api/books/lookup?isbn=${isbn}`, expect.anything())
+    expect(swrMock).toHaveBeenNthCalledWith(
+      2,
+      `/api/books/searchByIsbn?isbn=${isbn}`,
+      expect.anything(),
+    )
+  })
+
   it.each([
     {
-      testcase: 'Google Books',
-      google: { items: [{ volumeInfo: { title: bookTitle } }] },
-      openbd: [null],
-      registered: { book: {} },
-    },
-    {
-      testcase: 'OpenBD',
-      google: undefined,
-      openbd: [{ summary: { title: bookTitle } }],
-      registered: { book: {} },
+      testcase: '外部API',
+      lookup: { data: { book: { title: bookTitle, description: '' } } },
+      registered: { data: { book: {} } },
     },
     {
       testcase: '登録済書籍',
-      google: undefined,
-      openbd: [null],
-      registered: { book: companyBook },
+      lookup: { data: { book: null } },
+      registered: { data: { book: companyBook } },
     },
-  ])('$testcaseから取得した書籍情報が表示される', ({ google, openbd, registered }) => {
-    swrMock
-      .mockReturnValueOnce({ data: google })
-      .mockReturnValueOnce({ data: openbd })
-      .mockReturnValueOnce({ data: registered })
+  ])('$testcaseから取得した書籍情報が表示される', ({ lookup, registered }) => {
+    mockSwr(lookup, registered)
 
     render(<SearchedBook isbn={isbn} userId={userId} />)
 
@@ -65,11 +76,7 @@ describe('searched book component', () => {
   })
 
   it('登録済みの書籍の場合は書籍を追加するためのコンポーネントを表示する', () => {
-    const companyBook = { title: bookTitle, _count: { registrationHistories: 1 } }
-    swrMock
-      .mockReturnValueOnce({ data: undefined })
-      .mockReturnValueOnce({ data: undefined })
-      .mockReturnValueOnce({ data: { book: companyBook } })
+    mockSwr({ data: undefined, isLoading: true }, { data: { book: companyBook } })
 
     render(<SearchedBook isbn={isbn} userId={userId} />)
 
@@ -86,24 +93,25 @@ describe('searched book component', () => {
 
   it.each([
     {
-      testcase: 'Google Books',
-      google: { items: [{ volumeInfo: { title: bookTitle, description: bookDescription } }] },
-      openbd: [null],
+      testcase: '説明・画像あり',
+      book: {
+        title: bookTitle,
+        description: bookDescription,
+        imageUrl: 'https://example.com/a.jpg',
+      },
       expectedDescription: bookDescription,
+      expectedThumbnailUrl: 'https://example.com/a.jpg',
     },
     {
-      testcase: 'OpenBD',
-      google: undefined,
-      openbd: [{ summary: { title: bookTitle } }],
+      testcase: '説明・画像なし',
+      book: { title: bookTitle },
       expectedDescription: '',
+      expectedThumbnailUrl: undefined,
     },
   ])(
     '登録がない書籍の場合は書籍を新規登録するためのコンポーネントを表示する($testcase)',
-    ({ google, openbd, expectedDescription }) => {
-      swrMock
-        .mockReturnValueOnce({ data: google })
-        .mockReturnValueOnce({ data: openbd })
-        .mockReturnValueOnce({ data: { book: {} } })
+    ({ book, expectedDescription, expectedThumbnailUrl }) => {
+      mockSwr({ data: { book } }, { data: { book: {} } })
 
       render(<SearchedBook isbn={isbn} userId={userId} />)
 
@@ -114,7 +122,7 @@ describe('searched book component', () => {
           title: bookTitle,
           description: expectedDescription,
           isbn: isbn,
-          thumbnailUrl: undefined,
+          thumbnailUrl: expectedThumbnailUrl,
           userId: userId,
         },
         undefined,
@@ -122,11 +130,43 @@ describe('searched book component', () => {
     },
   )
 
+  it('検索中はその旨のメッセージを表示し、見つからなかった旨は表示しない', () => {
+    mockSwr({ data: undefined, isLoading: true }, { data: undefined, isLoading: true })
+
+    render(<SearchedBook isbn={isbn} userId={userId} />)
+
+    expect(screen.getByText('書籍情報を検索中です...')).toBeInTheDocument()
+    expect(screen.queryByText('書籍は見つかりませんでした')).not.toBeInTheDocument()
+  })
+
+  it('外部APIの取得に失敗した場合はAPIから返されたエラーメッセージを表示する', () => {
+    mockSwr(
+      {
+        data: {
+          errorCode: '502',
+          message: '書籍情報の取得に失敗しました。時間をおいて再度お試しください',
+        },
+      },
+      { data: { book: {} } },
+    )
+
+    render(<SearchedBook isbn={isbn} userId={userId} />)
+
+    expect(
+      screen.getByText('書籍情報の取得に失敗しました。時間をおいて再度お試しください'),
+    ).toBeInTheDocument()
+  })
+
+  it('通信エラーの場合は既定のエラーメッセージを表示する', () => {
+    mockSwr({ data: undefined, error: new Error('network error') }, { data: { book: {} } })
+
+    render(<SearchedBook isbn={isbn} userId={userId} />)
+
+    expect(screen.getByText('書籍情報の取得に失敗しました')).toBeInTheDocument()
+  })
+
   it('存在しない書籍の場合は書籍が見つからなかった旨のメッセージを表示する', () => {
-    swrMock
-      .mockReturnValueOnce({ data: undefined })
-      .mockReturnValueOnce({ data: [null] })
-      .mockReturnValueOnce({ data: { book: {} } })
+    mockSwr({ data: { book: null } }, { data: { book: {} } })
 
     render(<SearchedBook isbn={isbn} userId={userId} />)
 

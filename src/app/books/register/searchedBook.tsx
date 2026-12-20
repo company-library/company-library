@@ -5,7 +5,7 @@ import useSWR from 'swr'
 import AddBookDiv from '@/app/books/register/addBookDiv'
 import RegisterBookDiv from '@/app/books/register/registerBookDiv'
 import BookTile from '@/components/bookTile'
-import { GOOGLE_BOOK_SEARCH_QUERY, OPENBD_SEARCH_QUERY } from '@/constants'
+import type { BookInfo } from '@/libs/bookInfo/lookupBookInfo'
 import fetcher from '@/libs/swr/fetcher'
 import type { Book } from '@/models/book'
 import { type CustomError, isCustomError } from '@/models/errors'
@@ -15,30 +15,8 @@ type SearchedBookProps = {
   userId: number
 }
 
-type SearchedBook = {
-  items?: [
-    {
-      volumeInfo?: {
-        title?: string
-        description?: string
-        subtitle?: string
-        imageLinks?: {
-          thumbnail?: string
-        }
-      }
-    },
-  ]
-}
-
-type OpenBDBooks = Array<{
-  summary: {
-    title?: string
-    cover?: string
-  }
-}>
-
 /**
- * GoogleBooksAPIから取得した書籍情報を表示するコンポーネント
+ * 外部API（Google Books / OpenBD / 国立国会図書館サーチ）から取得した書籍情報を表示するコンポーネント
  * @param {string} isbn
  * @param {number} userId
  * @returns {JSX.Element}
@@ -57,16 +35,19 @@ const SearchedBook: FC<SearchedBookProps> = ({ isbn, userId }) => {
     )
   }
 
-  if (publicBook != null) {
-    const book = {
-      title: publicBook.title,
-      description: publicBook.description,
-      imageUrl: publicBook.imageUrl,
-    }
-    const { title, description, imageUrl: thumbnailUrl } = publicBook
+  if (publicBook.status === 'loading') {
+    return <p>書籍情報を検索中です...</p>
+  }
+
+  if (publicBook.status === 'error') {
+    return <p>{publicBook.message}</p>
+  }
+
+  if (publicBook.status === 'found') {
+    const { title, description, imageUrl: thumbnailUrl } = publicBook.book
     return (
       <>
-        <FoundBookDiv book={book} />
+        <FoundBookDiv book={publicBook.book} />
         <RegisterBookDiv
           title={title}
           description={description}
@@ -117,39 +98,45 @@ const useCompanyBook = (isbn: string) => {
   return companyBook
 }
 
-/** 公開されている書籍を取得する */
-const usePublicBookData = (isbn: string) => {
-  const googleBook = useGoogleBookData(isbn)
-  const openbdBook = useOpenBDData(isbn)
+type PublicBookState =
+  | { status: 'loading' }
+  | { status: 'error'; message: string }
+  | { status: 'notFound' }
+  | {
+      status: 'found'
+      book: { title: string; description: string; imageUrl: string | undefined }
+    }
 
-  let title = googleBook?.items?.[0].volumeInfo?.title
-  let description = googleBook?.items?.[0].volumeInfo?.description
-  let thumbnailUrl = googleBook?.items?.[0].volumeInfo?.imageLinks?.thumbnail
-  title ??= openbdBook?.[0]?.summary?.title
-  description ??= ''
-  thumbnailUrl ??= openbdBook?.[0]?.summary?.cover
+/** 公開されている書籍情報を、サーバー経由で外部APIから取得する */
+const usePublicBookData = (isbn: string): PublicBookState => {
+  const { data, error, isLoading } = useSWR<{ book: BookInfo | null } | CustomError>(
+    `/api/books/lookup?isbn=${isbn}`,
+    fetcher,
+  )
 
+  if (isLoading) {
+    return { status: 'loading' }
+  }
+
+  if (error || isCustomError(data)) {
+    console.error(error ?? data)
+    return {
+      status: 'error',
+      message: isCustomError(data) ? data.message : '書籍情報の取得に失敗しました',
+    }
+  }
+
+  const title = data?.book?.title
   if (!title) {
-    return null
+    return { status: 'notFound' }
   }
 
   return {
-    title: title,
-    description: description,
-    imageUrl: thumbnailUrl,
+    status: 'found',
+    book: {
+      title,
+      description: data?.book?.description ?? '',
+      imageUrl: data?.book?.imageUrl,
+    },
   }
-}
-
-/** GoogleBooks APIから書籍情報を取得する */
-const useGoogleBookData = (isbn: string) => {
-  const { data: googleBookData } = useSWR(`${GOOGLE_BOOK_SEARCH_QUERY}${isbn}`, fetcher)
-  const googleBook: SearchedBook | undefined = googleBookData
-  return googleBook
-}
-
-/** OpenBD APIから書籍情報を取得する */
-const useOpenBDData = (isbn: string) => {
-  const { data: openbdBookData } = useSWR(`${OPENBD_SEARCH_QUERY}${isbn}`, fetcher)
-  const openbdBook: OpenBDBooks | undefined = openbdBookData
-  return openbdBook
 }

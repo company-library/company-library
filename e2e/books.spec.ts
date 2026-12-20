@@ -1,48 +1,56 @@
-import { expect, test } from '@playwright/test'
+import { expect } from '@playwright/test'
+import { test } from 'next/experimental/testmode/playwright.js'
 
-// シードデータのISBN（1111111111111〜4444444444444）と重複しない値を使用
-const TEST_ISBN = '9784000000001'
+// シードデータのISBN（1111111111111〜4444444444444）と重複しない、チェックディジットが正しい値を使用
+const TEST_ISBN = '9784000000000'
 
 test.describe('書籍ライフサイクル（登録 → 貸出 → 返却）', () => {
-  test.beforeEach(async ({ page }) => {
-    // Google Books API をモック
-    // imageLinks を含まないことで downloadAndPutImage が undefined を返し
-    // Vercel Blob へのアップロードをスキップする
-    await page.route(
-      `https://www.googleapis.com/books/v1/volumes?q=isbn:${TEST_ISBN}`,
-      async (route) => {
-        await route.fulfill({
-          json: {
-            items: [
-              {
-                volumeInfo: {
-                  title: 'E2Eテスト用書籍',
-                  description: 'E2Eテスト用の説明文です。自動テストにより登録された書籍です。',
-                },
+  test.beforeEach(async ({ next }) => {
+    // 書籍情報の外部API呼び出しはサーバー側（/api/books/lookup）で行われるため、
+    // Next.js のテストモードでサーバー側の fetch をモックする
+    next.onFetch((request) => {
+      const url = request.url
+      // Google Books API
+      // imageLinks を含まないことで downloadAndPutImage が undefined を返し
+      // Vercel Blob へのアップロードをスキップする
+      if (url.startsWith(`https://www.googleapis.com/books/v1/volumes?q=isbn:${TEST_ISBN}`)) {
+        return Response.json({
+          items: [
+            {
+              volumeInfo: {
+                title: 'E2Eテスト用書籍',
+                description: 'E2Eテスト用の説明文です。自動テストにより登録された書籍です。',
               },
-            ],
-          },
+            },
+          ],
         })
-      },
-    )
-
-    // OpenBD API をモック
-    await page.route(
-      `https://api.openbd.jp/v1/get?isbn=${TEST_ISBN}`,
-      async (route) => {
-        await route.fulfill({ json: [null] })
-      },
-    )
+      }
+      // OpenBD API（該当なし）
+      if (url.startsWith('https://api.openbd.jp/')) {
+        return Response.json([null])
+      }
+      // 国立国会図書館サーチ（該当なし）
+      if (url.startsWith('https://ndlsearch.ndl.go.jp/api/opensearch')) {
+        return new Response('<rss version="2.0"><channel><title>empty</title></channel></rss>', {
+          headers: { 'Content-Type': 'application/xml' },
+        })
+      }
+      if (url.startsWith('https://ndlsearch.ndl.go.jp/thumbnail/')) {
+        return new Response(null, { status: 404 })
+      }
+      // それ以外（Gravatar など）は実際に通信する
+      return 'continue'
+    })
   })
 
   test('書籍の登録・貸出・返却ができる', async ({ page }) => {
     // ── 書籍登録 ────────────────────────────────────────────
     await page.goto('/books/register')
 
-    await page.getByLabel('ISBN（13桁）を入力してください').fill(TEST_ISBN)
+    await page.getByLabel('ISBN（13桁または10桁）を入力してください').fill(TEST_ISBN)
 
-    // SWR がモックレスポンスを受け取り書籍情報を表示するのを待つ
-    await expect(page.getByText('こちらの本でしょうか？')).toBeVisible({ timeout: 10_000 })
+    // /api/books/lookup がモックされた外部APIの結果を返し、書籍情報が表示されるのを待つ
+    await expect(page.getByText('こちらの本でしょうか？')).toBeVisible({ timeout: 30_000 })
     await expect(page.getByText('E2Eテスト用書籍')).toBeVisible()
 
     // 保管場所を選択（1階 エントランス）
